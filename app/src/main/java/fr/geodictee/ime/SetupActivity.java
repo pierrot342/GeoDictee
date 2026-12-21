@@ -19,7 +19,7 @@ public class SetupActivity extends Activity {
         int p=(int)(20*getResources().getDisplayMetrics().density);
         l.setPadding(p,p,p,p);
         TextView title=new TextView(this);
-        title.setTextSize(27); title.setText("GéoDictée 0.2.0");
+        title.setTextSize(27); title.setText("GéoDictée "+BuildConfig.VERSION_NAME);
         l.addView(title);
         TextView intro=new TextView(this);
         intro.setText("Dictée géologique pour les champs texte de QField et des autres applications.\n\n1. Autoriser le microphone.\n2. Activer GéoDictée dans les claviers Android.\n3. Dans un champ texte, sélectionner GéoDictée.\n\nRetour clavier : appui court pour revenir au clavier précédent, appui long pour choisir un autre clavier. Le mode hors ligne dépend du modèle vocal Android.");

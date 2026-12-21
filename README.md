@@ -1,10 +1,14 @@
-# GéoDictée — prototype 0.2.0
+# GéoDictée — prototype 0.2.1
 
 ## Objectif
 Méthode de saisie vocale Android séparée de QField/Clino. Elle affiche un microphone dans le champ texte actif, en remplacement temporaire du clavier habituel. Le texte dicté peut être relu, puis inséré au curseur du champ ouvert. Les observations restent des phrases libres, pas des commandes vocales limitées au dictionnaire.
 
+## Version 0.2.1
+- Numéro de version visible sur le clavier et l'application ; APK avec nom versionné.
+- En cas d'erreur Android 7 (aucun résultat final), si le moteur a fourni un texte partiel, celui-ci est corrigé et proposé avec un avertissement. Il doit être relu avant insertion et peut être incomplet. Sans texte partiel, la dictée doit être recommencée.
+
 ## Version 0.2.0
-Après les essais sur Samsung, le mot « diaclase » était déjà présent dans le lexique et dans les termes prioritaires, mais le moteur vocal renvoyait « diaclage », « diaclaz » ou « DIA CLASS ». Cette version propose une correction locale après transcription, dans les deux modes réseau. Le texte brut reste sélectionnable. Le lexique entier sert à trouver des candidats proches, sans imposer des remplacements approximatifs au texte courant. Les erreurs connues et les règles personnelles sont proposées en premier.
+Après les essais sur Samsung, le mot « diaclase » était déjà présent dans le lexique et dans les termes prioritaires, mais le moteur vocal renvoyait « diaclage », « diaclaz » ou « DIA CLASS ». La version 0.2.0 propose une correction locale après transcription, dans les deux modes réseau. Le texte brut reste sélectionnable. Le lexique entier sert à trouver des candidats proches, sans imposer des remplacements approximatifs au texte courant. Les erreurs connues et les règles personnelles sont proposées en premier.
 - Retour clavier : appui court pour le clavier précédent ; appui long pour le sélecteur Android.
 - Mémoriser cette correction : pour un terme ou une expression courte, enregistrer une correction sélectionnée.
 - Dans l'application GéoDictée, ajouter un terme et, si nécessaire, sa transcription erronée (1 à 3 mots) au lexique personnel français ou anglais. Utiliser le clavier habituel pour les saisir.
@@ -25,7 +29,7 @@ Les tests Java exécutés dans GitHub Actions contrôlent le post-traitement de 
 Avec JDK 17, SDK Android 35, outils de compilation 35.0.0, Gradle 8.10.2 :
     gradle --no-daemon :app:assembleDebug
 L'APK de test se trouve sous app/build/outputs/apk/debug/app-debug.apk.
-Le workflow GitHub Actions exécute les tests du correcteur puis compile l'APK. L'artefact GeoDictee-v0.2.0-debug est téléchargeable dans Actions après une compilation réussie.
+Le workflow GitHub Actions exécute les tests du correcteur puis compile l'APK. L'artefact GeoDictee-v0.2.1-debug est téléchargeable dans Actions après une compilation réussie.
 
 ## Installation après compilation réussie
 1. Télécharger l'APK produit et l'installer sur la tablette ; suivre les contrôles de sécurité Android.

@@ -49,6 +49,17 @@ public class GeoCorrectorTest {
         check(!GeoCorrector.learnable("this is a whole sentence","other"),"Overlong learning accepted");
         equal(1,GeoCorrector.distance("diaclaz","diaclas"));
         equal(1,GeoCorrector.distance("grante","granet"));
+        SpeechDraft draft=new SpeechDraft();
+        check(draft.onError(true).isEmpty(),"No partial should yield no result");
+        draft.update(List.of("diaclaz"));
+        draft.update(List.of("diaclaz storotide"));
+        draft.update(List.of(""));
+        equal(List.of("diaclaz storotide"),draft.onError(true));
+        equal("diaclase staurotide",f.candidates(draft.onError(true)).get(0));
+        check(f.candidates(draft.onError(true)).contains("diaclaz storotide"),"Raw partial lost");
+        check(draft.onError(false).isEmpty(),"Non-no-match error must not offer draft");
+        equal(List.of("diaclase"),draft.onFinal(List.of("diaclase")));
+        equal("diaclase story",f.candidates(List.of("diaclaz story")).get(0));
         System.out.println("PASS: "+checks+" checks; FR="+fr.size()+", EN="+en.size());
     }
 }

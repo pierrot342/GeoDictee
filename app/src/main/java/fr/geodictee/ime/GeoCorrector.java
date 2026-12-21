@@ -35,6 +35,7 @@ final class GeoCorrector {
             rule("diaclaz","diaclase");rule("diaclaze","diaclase");rule("diaclazes","diaclases");
             rule("dia class","diaclase");rule("dia classe","diaclase");rule("dia clases","diaclases");
             rule("diaklase","diaclase");rule("diaklaz","diaclase");
+            rule("storotide","staurotide");rule("storo tide","staurotide");
             rule("archéoptérix","archéoptéryx");rule("archéo ptérix","archéoptéryx");
             rule("archéo pteryx","archéoptéryx");rule("archéoptériks","archéoptéryx");
         }

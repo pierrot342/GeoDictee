@@ -43,6 +43,9 @@ public class GeoImeService extends InputMethodService {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(6),dp(2),dp(6),dp(4));
         root.setBackgroundColor(0xffe7ecee);
+        TextView version=new TextView(this);
+        version.setText("GéoDictée "+BuildConfig.VERSION_NAME);
+        version.setTextSize(13);version.setTextColor(0xff20363f);version.setPadding(dp(6),0,dp(6),0);root.addView(version);
         LinearLayout top=new LinearLayout(this);
         lang=b("FR"); mode=b("Hors ligne"); download=b("Modèle"); switcher=b("Retour clavier");
         top.addView(lang,new LinearLayout.LayoutParams(0,dp(48),1));
@@ -144,45 +147,57 @@ public class GeoImeService extends InputMethodService {
         try{
             recognizer=makeRecognizer(); if(recognizer==null){refresh();return;}
             recognizer.setRecognitionListener(new RecognitionListener(){
-                private boolean valid(){return token==generation;}
+                private boolean terminal=false;
+                private final SpeechDraft draft=new SpeechDraft();
+                private boolean valid(){return token==generation&&!terminal;}
                 @Override public void onReadyForSpeech(Bundle p){if(valid())status.setText(tr("Écoute… parle naturellement.","Listening… speak naturally."));}
                 @Override public void onBeginningOfSpeech(){}
                 @Override public void onRmsChanged(float rms){}
                 @Override public void onBufferReceived(byte[] buffer){}
                 @Override public void onEndOfSpeech(){if(valid()){listening=false;awaiting=true;refresh();status.setText(tr("Transcription…","Transcribing…"));}}
                 @Override public void onError(int e){
-                    if(!valid())return;listening=false;awaiting=false;
-                    status.setText(tr("Dictée interrompue (code ","Dictation interrupted (code ")+e+"). "+tr("Vérifie le modèle de langue ou réessaie.","Check the language model or retry."));
+                    if(!valid())return;terminal=true;listening=false;awaiting=false;
+                    boolean noMatch=e==SpeechRecognizer.ERROR_NO_MATCH;
+                    List<String> partial=draft.onError(noMatch);
+                    if(!partial.isEmpty()){correctSpeech(token,partial,true);return;}
+                    status.setText(noMatch?tr("Aucune transcription finale (code 7). Réessaie.","No final transcription (code 7). Try again."):
+                        tr("Dictée interrompue (code ","Dictation interrupted (code ")+e+"). "+tr("Vérifie le modèle de langue ou réessaie.","Check the language model or retry."));
                     refresh();
                 }
                 @Override public void onResults(Bundle b){
-                    if(!valid())return;listening=false;awaiting=true;
-                    ArrayList<String> result=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if(result==null||result.isEmpty()){awaiting=false;status.setText(tr("Aucun résultat.","No result."));refresh();return;}
-                    final List<String> speech=new ArrayList<>(result);
-                    final Lexicon activeLexicon=lexicon;
-                    final boolean activeFrench=french;
-                    final String topic=String.valueOf(topics.getSelectedItem());
-                    status.setText(tr("Recherche dans le lexique géologique…","Checking geological vocabulary…"));refresh();
-                    correctionExecutor.execute(()->{
-                        ArrayList<String> options;
-                        try{
-                            options=new GeoCorrector(activeLexicon.allTerms(),activeLexicon.topicTerms(topic),activeFrench,activeLexicon.personalRules()).candidates(speech);
-                        }catch(RuntimeException e){
-                            options=new ArrayList<>(new LinkedHashSet<>(speech));
-                        }
-                        final ArrayList<String> ready=options;
-                        main.post(()->{if(token==generation&&allowed)displayCandidates(speech.get(0),ready);});
-                    });
+                    if(!valid())return;terminal=true;listening=false;
+                    List<String> speech=draft.onFinal(b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
+                    if(speech.isEmpty()){awaiting=false;status.setText(tr("Aucun résultat.","No result."));refresh();return;}
+                    correctSpeech(token,speech,false);
                 }
                 @Override public void onPartialResults(Bundle b){
-                    if(!valid())return;ArrayList<String> r=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if(r!=null&&!r.isEmpty())preview.setText(r.get(0));
+                    if(!valid())return;
+                    draft.update(b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
+                    List<String> partial=draft.onError(true);
+                    if(!partial.isEmpty())preview.setText(partial.get(0));
                 }
                 @Override public void onEvent(int e,Bundle b){}
             });
             listening=true;awaiting=false;refresh();recognizer.startListening(intent());
         }catch(RuntimeException e){cancelSpeech();status.setText(tr("Impossible de démarrer la dictée.","Unable to start dictation."));refresh();}
+    }
+    private void correctSpeech(int token,List<String> speech,boolean partial){
+        if(token!=generation||!allowed||lexicon==null||speech.isEmpty())return;
+        listening=false;awaiting=true;
+        final Lexicon activeLexicon=lexicon;
+        final boolean activeFrench=french;
+        final String topic=String.valueOf(topics.getSelectedItem());
+        status.setText(tr("Recherche dans le lexique géologique…","Checking geological vocabulary…"));refresh();
+        correctionExecutor.execute(()->{
+            ArrayList<String> options;
+            try{
+                options=new GeoCorrector(activeLexicon.allTerms(),activeLexicon.topicTerms(topic),activeFrench,activeLexicon.personalRules()).candidates(speech);
+            }catch(RuntimeException e){
+                options=new ArrayList<>(new LinkedHashSet<>(speech));
+            }
+            final ArrayList<String> ready=options;
+            main.post(()->{if(token==generation&&allowed)displayCandidates(speech.get(0),ready,partial);});
+        });
     }
     private void downloadModel(){
         if(!offline||listening||awaiting||lexicon==null)return;
@@ -199,7 +214,7 @@ public class GeoImeService extends InputMethodService {
         int pos=Math.max(0,alternatives.getSelectedItemPosition());
         return candidates.get(pos<candidates.size()?pos:0);
     }
-    private void displayCandidates(String raw,ArrayList<String> options){
+    private void displayCandidates(String raw,ArrayList<String> options,boolean partial){
         awaiting=false;
         rawTop=raw==null?"":raw.trim();
         candidates=new ArrayList<>();
@@ -208,7 +223,7 @@ public class GeoImeService extends InputMethodService {
         preview.setText(candidates.get(0));
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,candidates);
         alternatives.setAdapter(adapter);alternatives.setSelection(0);alternatives.setVisibility(candidates.size()>1?View.VISIBLE:View.GONE);
-        status.setText(candidates.get(0).equals(rawTop)?tr("Vérifie le texte et les propositions avant insertion.","Review the text and suggestions before inserting."):tr("Correction géologique proposée. Le texte brut reste disponible.","Geological correction suggested. Original text remains available."));
+        status.setText(partial?tr("Dictée incomplète (code 7) : texte partiel corrigé, à vérifier avant insertion.","Incomplete dictation (code 7): corrected partial text; review before inserting."):candidates.get(0).equals(rawTop)?tr("Vérifie le texte et les propositions avant insertion.","Review the text and suggestions before inserting."):tr("Correction géologique proposée. Le texte brut reste disponible.","Geological correction suggested. Original text remains available."));
         refresh();
     }
     private void learnCandidate(){
