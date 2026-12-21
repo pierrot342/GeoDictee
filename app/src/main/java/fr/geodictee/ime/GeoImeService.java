@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.inputmethodservice.InputMethodService;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -16,6 +18,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class GeoImeService extends InputMethodService {
     private SpeechRecognizer recognizer;
@@ -24,7 +28,10 @@ public class GeoImeService extends InputMethodService {
     private boolean awaiting=false;
     private Spinner topics, alternatives;
     private TextView status, preview;
-    private Button mic, insert, lang, mode, download;
+    private Button mic, insert, lang, mode, download, learn, switcher;
+    private final ExecutorService correctionExecutor=Executors.newSingleThreadExecutor();
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private String rawTop="";
     private ArrayList<String> candidates=new ArrayList<>();
     private int generation=0;
     private String tr(String fr,String en){return french?fr:en;}
@@ -37,15 +44,16 @@ public class GeoImeService extends InputMethodService {
         root.setPadding(dp(6),dp(2),dp(6),dp(4));
         root.setBackgroundColor(0xffe7ecee);
         LinearLayout top=new LinearLayout(this);
-        lang=b("FR"); mode=b("Hors ligne"); download=b("Modèle"); Button switcher=b("Clavier");
+        lang=b("FR"); mode=b("Hors ligne"); download=b("Modèle"); switcher=b("Retour clavier");
         top.addView(lang,new LinearLayout.LayoutParams(0,dp(48),1));
         top.addView(mode,new LinearLayout.LayoutParams(0,dp(48),2));
         top.addView(download,new LinearLayout.LayoutParams(0,dp(48),1.2f));
-        top.addView(switcher,new LinearLayout.LayoutParams(0,dp(48),1.2f));root.addView(top);
+        top.addView(switcher,new LinearLayout.LayoutParams(0,dp(48),2f));root.addView(top);
         topics=new Spinner(this);root.addView(topics,new LinearLayout.LayoutParams(-1,dp(42)));
         status=new TextView(this); status.setTextColor(0xff20363f);status.setPadding(dp(6),dp(3),dp(6),dp(3));root.addView(status);
         preview=new TextView(this); preview.setTextColor(0xff192b30);preview.setTextSize(17);preview.setMinLines(2);preview.setMaxLines(4);preview.setPadding(dp(8),dp(6),dp(8),dp(6));root.addView(preview);
         alternatives=new Spinner(this); alternatives.setVisibility(View.GONE);root.addView(alternatives,new LinearLayout.LayoutParams(-1,dp(42)));
+        learn=b("Mémoriser cette correction");learn.setVisibility(View.GONE);root.addView(learn,new LinearLayout.LayoutParams(-1,dp(48)));
         LinearLayout controls=new LinearLayout(this);
         mic=b("🎙 Dicter"); insert=b("Insérer"); Button space=b("Espace");Button erase=b("⌫");
         controls.addView(mic,new LinearLayout.LayoutParams(0,dp(58),2));
@@ -61,14 +69,16 @@ public class GeoImeService extends InputMethodService {
             }else{offline=true; status.setText(tr("Mode hors ligne.","Offline mode."));}
             refresh();
         });
-        switcher.setOnClickListener(v->{cancelSpeech();getSystemService(InputMethodManager.class).showInputMethodPicker();});
+        switcher.setOnClickListener(v->{cancelSpeech();refresh();if(!switchToPreviousInputMethod())getSystemService(InputMethodManager.class).showInputMethodPicker();});
+        switcher.setOnLongClickListener(v->{cancelSpeech();refresh();getSystemService(InputMethodManager.class).showInputMethodPicker();return true;});
+        learn.setOnClickListener(v->learnCandidate());
         download.setOnClickListener(v->downloadModel());
         mic.setOnClickListener(v->{if(listening){listening=false;awaiting=true; if(recognizer!=null)recognizer.stopListening();status.setText(tr("Transcription…","Transcribing…"));refresh();}else if(!awaiting)startSpeech();});
         insert.setOnClickListener(v->insertCandidate());
         space.setOnClickListener(v->{if(allowed&&getCurrentInputConnection()!=null)getCurrentInputConnection().commitText(" ",1);});
         erase.setOnClickListener(v->{if(allowed&&getCurrentInputConnection()!=null)getCurrentInputConnection().deleteSurroundingText(1,0);});
         alternatives.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> p,View v,int pos,long id){ if(pos<candidates.size())preview.setText(candidates.get(pos)); }
+            @Override public void onItemSelected(AdapterView<?> p,View v,int pos,long id){ if(pos<candidates.size())preview.setText(candidates.get(pos)); refresh(); }
             @Override public void onNothingSelected(AdapterView<?> p){}
         });
         loadLexicon();refresh();
@@ -88,16 +98,21 @@ public class GeoImeService extends InputMethodService {
         mic.setText(listening?tr("■ Arrêter","■ Stop"):tr("🎙 Dicter","🎙 Dictate"));
         mic.setEnabled(allowed&&!awaiting&&lexicon!=null);insert.setEnabled(allowed&&!listening&&!awaiting&&!candidates.isEmpty());
         topics.setEnabled(!listening&&!awaiting);
+        switcher.setText(tr("Retour clavier","Back to keyboard"));
+        learn.setText(tr("Mémoriser cette correction","Learn this correction"));
+        boolean canLearn=allowed&&!listening&&!awaiting&&lexicon!=null&&GeoCorrector.learnable(rawTop,selectedCandidate());
+        learn.setVisibility(canLearn?View.VISIBLE:View.GONE);
     }
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);cancelSpeech();clearPreview();
+        loadLexicon();
         int type=info.inputType, cls=type&InputType.TYPE_MASK_CLASS, var=type&InputType.TYPE_MASK_VARIATION;
         allowed=cls==InputType.TYPE_CLASS_TEXT && var!=InputType.TYPE_TEXT_VARIATION_PASSWORD && var!=InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD && var!=InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
         if(!allowed&&status!=null)status.setText(tr("Dictée désactivée pour ce champ.","Dictation disabled for this field."));
         refresh();
     }
     @Override public void onFinishInputView(boolean finishingInput){cancelSpeech();clearPreview();allowed=false;refresh();super.onFinishInputView(finishingInput);}
-    @Override public void onDestroy(){cancelSpeech();super.onDestroy();}
+    @Override public void onDestroy(){cancelSpeech();correctionExecutor.shutdownNow();super.onDestroy();}
     private Intent intent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -141,15 +156,24 @@ public class GeoImeService extends InputMethodService {
                     refresh();
                 }
                 @Override public void onResults(Bundle b){
-                    if(!valid())return;listening=false;awaiting=false;
+                    if(!valid())return;listening=false;awaiting=true;
                     ArrayList<String> result=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    candidates=result==null?new ArrayList<>():new ArrayList<>(new LinkedHashSet<>(result));
-                    if(candidates.isEmpty()){status.setText(tr("Aucun résultat.","No result."));refresh();return;}
-                    preview.setText(candidates.get(0));
-                    ArrayAdapter<String> adapter=new ArrayAdapter<>(GeoImeService.this,android.R.layout.simple_spinner_dropdown_item,candidates);
-                    alternatives.setAdapter(adapter);alternatives.setVisibility(candidates.size()>1?View.VISIBLE:View.GONE);
-                    status.setText(tr("Vérifie puis insère le texte.","Review then insert the text."));
-                    refresh();
+                    if(result==null||result.isEmpty()){awaiting=false;status.setText(tr("Aucun résultat.","No result."));refresh();return;}
+                    final List<String> speech=new ArrayList<>(result);
+                    final Lexicon activeLexicon=lexicon;
+                    final boolean activeFrench=french;
+                    final String topic=String.valueOf(topics.getSelectedItem());
+                    status.setText(tr("Recherche dans le lexique géologique…","Checking geological vocabulary…"));refresh();
+                    correctionExecutor.execute(()->{
+                        ArrayList<String> options;
+                        try{
+                            options=new GeoCorrector(activeLexicon.allTerms(),activeLexicon.topicTerms(topic),activeFrench,activeLexicon.personalRules()).candidates(speech);
+                        }catch(RuntimeException e){
+                            options=new ArrayList<>(new LinkedHashSet<>(speech));
+                        }
+                        final ArrayList<String> ready=options;
+                        main.post(()->{if(token==generation&&allowed)displayCandidates(speech.get(0),ready);});
+                    });
                 }
                 @Override public void onPartialResults(Bundle b){
                     if(!valid())return;ArrayList<String> r=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -170,6 +194,29 @@ public class GeoImeService extends InputMethodService {
         }catch(RuntimeException e){status.setText(tr("Téléchargement non pris en charge par ce moteur.","Model download not supported by this recognizer."));}
         refresh();
     }
+    private String selectedCandidate(){
+        if(candidates.isEmpty())return "";
+        int pos=Math.max(0,alternatives.getSelectedItemPosition());
+        return candidates.get(pos<candidates.size()?pos:0);
+    }
+    private void displayCandidates(String raw,ArrayList<String> options){
+        awaiting=false;
+        rawTop=raw==null?"":raw.trim();
+        candidates=new ArrayList<>();
+        for(String option:options)if(option!=null&&!option.isBlank())candidates.add(option);
+        if(candidates.isEmpty()){status.setText(tr("Aucun résultat.","No result."));refresh();return;}
+        preview.setText(candidates.get(0));
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,candidates);
+        alternatives.setAdapter(adapter);alternatives.setSelection(0);alternatives.setVisibility(candidates.size()>1?View.VISIBLE:View.GONE);
+        status.setText(candidates.get(0).equals(rawTop)?tr("Vérifie le texte et les propositions avant insertion.","Review the text and suggestions before inserting."):tr("Correction géologique proposée. Le texte brut reste disponible.","Geological correction suggested. Original text remains available."));
+        refresh();
+    }
+    private void learnCandidate(){
+        String chosen=selectedCandidate();
+        if(lexicon!=null&&GeoCorrector.learnable(rawTop,chosen)&&lexicon.learn(chosen,rawTop)){
+            status.setText(tr("Correction mémorisée dans le lexique personnel.","Correction saved in your personal lexicon."));
+        }else status.setText(tr("Mémorisation impossible.","Could not save this correction."));
+    }
     private void insertCandidate(){
         if(!allowed||candidates.isEmpty()||awaiting||listening)return;
         int pos=Math.max(0,alternatives.getSelectedItemPosition());
@@ -182,6 +229,6 @@ public class GeoImeService extends InputMethodService {
         if(ic.commitText(t,1)){clearPreview();status.setText(tr("Texte inséré.","Text inserted."));}else status.setText(tr("Le champ n'a pas accepté le texte.","The field did not accept the text."));
         refresh();
     }
-    private void clearPreview(){candidates.clear();if(preview!=null)preview.setText("");if(alternatives!=null)alternatives.setVisibility(View.GONE);}
+    private void clearPreview(){rawTop="";candidates.clear();if(preview!=null)preview.setText("");if(alternatives!=null)alternatives.setVisibility(View.GONE);}
     private void cancelSpeech(){generation++;listening=false;awaiting=false;if(recognizer!=null){try{recognizer.cancel();recognizer.destroy();}catch(RuntimeException ignored){}recognizer=null;}}
 }

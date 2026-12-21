@@ -27,8 +27,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: Test geological lexical correction
+        run: |
+          mkdir -p /tmp/geodictee-tests
+          javac -encoding UTF-8 -d /tmp/geodictee-tests app/src/main/java/fr/geodictee/ime/GeoCorrector.java tests/GeoCorrectorTest.java
+          java -cp /tmp/geodictee-tests fr.geodictee.ime.GeoCorrectorTest
       - run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: GeoDictee-debug
+          name: GeoDictee-v0.2.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
